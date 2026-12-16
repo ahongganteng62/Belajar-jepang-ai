@@ -134,9 +134,7 @@ class HinaCallEngine {
       };
       playTone();
       this.ringtoneInterval = setInterval(playTone, 2000);
-    } catch (e) {
-      console.warn('AudioContext ringtone menunggu interaksi:', e);
-    }
+    } catch (e) {}
   }
 
   stopRingtone() {
@@ -172,8 +170,9 @@ Kepribadian & Gaya Bicara:
   async startCall(customContext = '') {
     this.stopRingtone();
     const profile = this.getProfile();
-    if (!profile.apiKey || profile.apiKey.trim().length < 10) {
-      throw new Error('API Key Gemini belum diisi! Silakan isi Gemini API Key gratis di menu Pengaturan.');
+    const key = (profile.apiKey || '').trim();
+    if (!key || key.length < 15) {
+      throw new Error('API Key Gemini belum diisi! Silakan tempel Gemini API Key dari Google AI Studio di menu Pengaturan.');
     }
 
     this.isCalling = true;
@@ -186,17 +185,20 @@ Kepribadian & Gaya Bicara:
 
     try {
       this.audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+      if (this.audioCtx.state === 'suspended') {
+        await this.audioCtx.resume();
+      }
       this.mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, sampleRate: 16000, echoCancellation: true, noiseSuppression: true }
       });
 
-      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(profile.apiKey.trim())}`;
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(key)}`;
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
         const setupMsg = {
           setup: {
-            model: 'models/gemini-2.0-flash-exp',
+            model: 'models/gemini-2.5-flash-native-audio-preview-12-2025',
             generationConfig: {
               responseModalities: ['AUDIO'],
               speechConfig: {
@@ -223,7 +225,7 @@ Kepribadian & Gaya Bicara:
               }
             }));
           }
-        }, 400);
+        }, 500);
 
         this.startMicStreaming();
         this.startTimer();
@@ -252,11 +254,17 @@ Kepribadian & Gaya Bicara:
       };
 
       this.ws.onerror = () => {
-        if (this.onSubtitle) this.onSubtitle('Koneksi terganggu. Periksa internet atau API Key Gemini.');
+        if (this.onSubtitle) this.onSubtitle('Gagal terhubung ke server suara Gemini.');
       };
 
-      this.ws.onclose = () => {
-        if (this.isCalling) this.endCall();
+      this.ws.onclose = (ev) => {
+        if (this.isCalling) {
+          const reason = ev && ev.reason ? ` (${ev.reason})` : '';
+          if (this.callSeconds <= 2) {
+            alert('Koneksi telepon ditutup server Gemini' + reason + '. Periksa koneksi internet atau API Key Anda.');
+          }
+          this.endCall();
+        }
       };
     } catch (err) {
       this.isCalling = false;
@@ -311,9 +319,7 @@ Kepribadian & Gaya Bicara:
       if (this.nextPlayTime < currentTime) this.nextPlayTime = currentTime;
       source.start(this.nextPlayTime);
       this.nextPlayTime += audioBuffer.duration;
-    } catch (e) {
-      console.error('Gagal memutar audio AI:', e);
-    }
+    } catch (e) {}
   }
 
   toggleMute() {
