@@ -32,7 +32,7 @@
     label { font-size: 12px; color: var(--muted); font-weight: 600; display: block; margin-top: 12px; }
 
     /* Splash & Onboarding */
-    #splash-screen { position: fixed; inset: 0; background: #0b0f19; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; transition: opacity 0.5s; }
+    #splash-screen { position: fixed; inset: 0; background: #0b0f19; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; transition: opacity 0.4s ease; }
     #splash-screen img { width: 140px; height: 140px; border-radius: 32px; object-fit: cover; box-shadow: 0 12px 35px var(--primary-glow); margin-bottom: 18px; border: 2px solid var(--primary); }
     #onboarding-screen { position: fixed; inset: 0; background: var(--bg); z-index: 9000; overflow-y: auto; padding: 24px 18px 40px; display: none; }
 
@@ -86,7 +86,7 @@
 <body>
 
   <!-- SPLASH SCREEN -->
-  <div id="splash-screen">
+  <div id="splash-screen" onclick="enterAppNow()">
     <img src="logo.png" onerror="this.style.display='none'" alt="NihonGaskeun" />
     <h1 style="font-size: 28px; letter-spacing: 0.5px;">Nihon<span style="color:var(--primary)">Gaskeun</span></h1>
     <p style="color: #ffb703; font-weight: 700; margin-top: 6px;">By. Leon Ganteng 🙏🏻</p>
@@ -381,4 +381,527 @@
       </div>
       <div class="grid-2" style="margin-top:18px;">
         <button class="btn btn-ghost" onclick="closeAlarmModal()">Batal</button>
-        <button class="btn btn-primary"
+        <button class="btn btn-primary" onclick="saveNewAlarm()">Simpan Alarm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- INCOMING CALL SCREEN -->
+  <div class="call-overlay" id="incoming-call-screen">
+    <div>
+      <div style="font-size:13px; color:#ffb703; font-weight:700; letter-spacing:1px;">PANGGILAN MASUK...</div>
+      <h2 style="font-size:28px; margin-top:8px;" id="inc-caller-name">ひなーちゃん</h2>
+      <p style="color:var(--muted); font-size:14px; margin-top:4px;" id="inc-call-label">Waktunya latihan ngobrol bahasa Jepang!</p>
+    </div>
+    <div class="avatar-ring"><img src="logo.png" onerror="this.style.display='none'" alt="Caller" /></div>
+    <div style="display:flex; gap:36px; justify-content:center; width:100%;">
+      <button class="btn btn-danger" style="width:72px; height:72px; border-radius:50%; font-size:24px;" onclick="rejectIncomingCall()">✖</button>
+      <button class="btn btn-success" style="width:72px; height:72px; border-radius:50%; font-size:24px;" onclick="acceptIncomingCall()">📞</button>
+    </div>
+  </div>
+
+  <!-- ACTIVE CALL SCREEN -->
+  <div class="call-overlay" id="active-call-screen">
+    <div>
+      <div style="font-size:12px; color:#22c55e; font-weight:700;" id="act-call-status">TERHUBUNG</div>
+      <h2 style="font-size:26px; margin-top:6px;" id="act-caller-name">ひなーちゃん</h2>
+      <div style="font-size:18px; font-weight:700; color:var(--accent); margin-top:4px;" id="act-call-timer">00:00</div>
+    </div>
+
+    <div>
+      <div class="avatar-ring"><img src="logo.png" onerror="this.style.display='none'" alt="Caller" /></div>
+      <div class="subtitle-box" id="act-subtitle">Moshi-moshi! Sapa duluan atau dengarkan sapaan dari Hina-chan...</div>
+    </div>
+
+    <div style="display:flex; gap:18px; justify-content:center; align-items:center;">
+      <button class="btn btn-ghost" id="btn-mute" style="width:58px; height:58px; border-radius:50%; font-size:20px;" onclick="toggleCallMute()">🎙️</button>
+      <button class="btn btn-danger" style="width:72px; height:72px; border-radius:50%; font-size:24px;" onclick="hangupCall()">📵</button>
+      <button class="btn btn-ghost" style="width:58px; height:58px; border-radius:50%; font-size:18px;" onclick="toggleSubtitleBox()">💬</button>
+    </div>
+  </div>
+
+  <script src="data-materi.js"></script>
+  <script src="call-engine.js"></script>
+  <script>
+    // --- STATE & INITIALIZATION ---
+    let dailyProgress = {};
+    try {
+      dailyProgress = JSON.parse(localStorage.getItem('ng_daily_' + new Date().toDateString()) || '{"kotoba":0,"kanji":0,"quiz":0,"call":0}');
+    } catch (e) {
+      dailyProgress = { kotoba: 0, kanji: 0, quiz: 0, call: 0 };
+    }
+    let currentQuizIdx = 0;
+    let quizScore = 0;
+    let currentSusunIdx = 0;
+    let susunSelected = [];
+    let pendingAlarmContext = '';
+    let appEntered = false;
+
+    function saveDailyProgress() {
+      try {
+        localStorage.setItem('ng_daily_' + new Date().toDateString(), JSON.stringify(dailyProgress));
+      } catch (e) {}
+      renderDashboard();
+    }
+
+    function speakJapanese(text) {
+      try {
+        if (!('speechSynthesis' in window)) return;
+        window.speechSynthesis.cancel();
+        const clean = text.replace(/\(.*?\)/g, '').trim();
+        const u = new SpeechSynthesisUtterance(clean);
+        u.lang = 'ja-JP';
+        u.rate = 0.95;
+        window.speechSynthesis.speak(u);
+      } catch (e) {}
+    }
+
+    // --- GOAL CALCULATOR ---
+    function calculateDailyQuota(cur, tgt, days) {
+      const d = Math.max(1, parseInt(days) || 14);
+      let totalKotoba = 250, totalKanji = 92;
+      if (tgt === 'N4') { totalKotoba = 400; totalKanji = 170; }
+      if (tgt === 'N3') { totalKotoba = 600; totalKanji = 350; }
+      return {
+        kotoba: Math.max(5, Math.ceil(totalKotoba / d)),
+        kanji: Math.max(3, Math.ceil(totalKanji / d)),
+        quiz: d <= 14 ? 2 : 1,
+        call: 1
+      };
+    }
+
+    function updateGoalPreview() {
+      const previewEl = document.getElementById('ob-goal-preview');
+      if (!previewEl) return;
+      const cur = document.getElementById('ob-cur-lvl').value;
+      const tgt = document.getElementById('ob-tgt-lvl').value;
+      const days = document.getElementById('ob-days').value;
+      const q = calculateDailyQuota(cur, tgt, days);
+      previewEl.innerHTML =
+        `<strong>📋 Porsi Latihan Otomatis (${cur} → ${tgt} dalam ${days} Hari):</strong><br>` +
+        `• Hafal <strong>${q.kotoba} Kotoba</strong> baru per hari<br>` +
+        `• Pelajari <strong>${q.kanji} Huruf/Kanji</strong> per hari<br>` +
+        `• Selesaikan <strong>${q.quiz} Sesi Quiz</strong> & <strong>${q.call} AI Call</strong> per hari`;
+    }
+
+    function saveOnboarding() {
+      const name = document.getElementById('ob-name').value.trim() || 'Leon';
+      const profile = {
+        name,
+        honorific: '-san',
+        callerName: 'ひなーちゃん',
+        voice: 'Aoede',
+        apiKey: document.getElementById('ob-apikey').value.trim(),
+        currentLevel: document.getElementById('ob-cur-lvl').value,
+        targetLevel: document.getElementById('ob-tgt-lvl').value,
+        deadlineDays: parseInt(document.getElementById('ob-days').value) || 14,
+        startDate: new Date().toISOString()
+      };
+      localStorage.setItem('ng_profile', JSON.stringify(profile));
+      document.getElementById('onboarding-screen').style.display = 'none';
+      initApp();
+    }
+
+    // --- NAVIGATION ---
+    function switchTab(tab, subMode = null) {
+      document.querySelectorAll('.tab-page').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('tab-' + tab).classList.add('active');
+      document.getElementById('nav-' + tab).classList.add('active');
+
+      if (tab === 'kotoba') renderKotoba('Semua');
+      if (tab === 'huruf') switchHurufSub('hiragana', document.querySelector('#tab-huruf .pill'));
+      if (tab === 'call') { renderAlarms(); renderCallLogs(); }
+      if (tab === 'quiz') {
+        if (subMode === 'susun') switchQuizMode('susun', document.getElementById('pill-quiz-susun'));
+        else switchQuizMode('mc', document.getElementById('pill-quiz-mc'));
+      }
+    }
+
+    // --- DASHBOARD RENDER ---
+    function renderDashboard() {
+      if (!window.hinaEngine) return;
+      const p = window.hinaEngine.getProfile();
+      const suffix = p.honorific !== undefined ? p.honorific : '-san';
+      document.getElementById('hdr-greeting').textContent = `Okaeri, ${p.name}${suffix}!`;
+      document.getElementById('hdr-goal-badge').textContent = `${p.currentLevel} → ${p.targetLevel}`;
+      document.getElementById('dash-caller-name').textContent = `${p.callerName || 'ひなーちゃん'}`;
+
+      const alarms = window.hinaEngine.getAlarms().filter(a => a.enabled);
+      document.getElementById('dash-next-alarm').textContent = alarms.length > 0
+        ? `Jadwal aktif: ${alarms.map(a => a.time).join(', ')}`
+        : 'Ketuk tab AI Call untuk atur jadwal telepon';
+
+      const start = new Date(p.startDate || new Date());
+      const elapsed = Math.floor((new Date() - start) / (1000 * 60 * 60 * 24));
+      const daysLeft = Math.max(0, (p.deadlineDays || 14) - elapsed);
+      document.getElementById('dash-days-left').textContent = `Sisa ${daysLeft} Hari`;
+      document.getElementById('dash-goal-label').textContent = `Target: ${p.currentLevel} → ${p.targetLevel}`;
+
+      const quota = calculateDailyQuota(p.currentLevel, p.targetLevel, p.deadlineDays);
+      document.getElementById('quota-kotoba').textContent = `${dailyProgress.kotoba} / ${quota.kotoba} kata`;
+      document.getElementById('quota-kanji').textContent = `${dailyProgress.kanji} / ${quota.kanji} huruf`;
+      document.getElementById('quota-quiz').textContent = `${dailyProgress.quiz} / ${quota.quiz} sesi`;
+      document.getElementById('quota-call').textContent = `${dailyProgress.call} / ${quota.call} panggilan`;
+
+      const pct = Math.min(100, Math.round((
+        Math.min(1, dailyProgress.kotoba / quota.kotoba) +
+        Math.min(1, dailyProgress.kanji / quota.kanji) +
+        Math.min(1, dailyProgress.quiz / quota.quiz) +
+        Math.min(1, dailyProgress.call / quota.call)
+      ) / 4 * 100));
+
+      document.getElementById('dash-progress-bar').style.width = pct + '%';
+      document.getElementById('dash-pct-text').textContent = `${pct}% Misi Hari Ini`;
+    }
+
+    // --- KOTOBA ---
+    function renderKotoba(cat, btn = null) {
+      if (btn) {
+        document.querySelectorAll('#kotoba-filters .pill').forEach(x => x.classList.remove('active'));
+        btn.classList.add('active');
+      }
+      if (!window.NIHON_DATA) return;
+      const list = window.NIHON_DATA.kotoba.filter(item => cat === 'Semua' || item.cat === cat);
+      const container = document.getElementById('kotoba-list');
+      container.innerHTML = list.map(item => `
+        <div class="list-item" onclick="markKotobaLearned('${item.jp.replace(/'/g, '')}')">
+          <div>
+            <span class="badge" style="font-size:10px; margin-bottom:4px; display:inline-block;">${item.cat}</span>
+            <div style="font-size:16px; font-weight:700;">${item.jp}</div>
+            <div style="font-size:12px; color:var(--accent);">${item.romaji}</div>
+            <div style="font-size:13px; color:#cbd5e1; margin-top:2px;">${item.id}</div>
+          </div>
+          <button class="btn btn-ghost" style="padding:10px 12px;">🔊</button>
+        </div>
+      `).join('');
+    }
+    function filterKotoba(cat, btn) { renderKotoba(cat, btn); }
+    function markKotobaLearned(jp) {
+      speakJapanese(jp);
+      dailyProgress.kotoba++;
+      saveDailyProgress();
+    }
+
+    // --- HURUF & KANJI ---
+    function switchHurufSub(type, btn) {
+      document.querySelectorAll('#tab-huruf .pill').forEach(x => x.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      const box = document.getElementById('huruf-content');
+      if (!window.NIHON_DATA) return;
+
+      if (type === 'hiragana' || type === 'katakana') {
+        box.innerHTML = `<div class="kana-grid">` + window.NIHON_DATA.kana.map(k => `
+          <div class="kana-cell" onclick="speakJapanese('${type === 'hiragana' ? k.h : k.k}'); dailyProgress.kanji++; saveDailyProgress();">
+            <div style="font-size:22px; font-weight:800;">${type === 'hiragana' ? k.h : k.k}</div>
+            <div style="font-size:11px; color:var(--muted);">${k.r}</div>
+          </div>
+        `).join('') + `</div>`;
+      } else {
+        box.innerHTML = window.NIHON_DATA.kanji.map(kj => `
+          <div class="list-item" onclick="speakJapanese('${kj.contoh}'); dailyProgress.kanji++; saveDailyProgress();">
+            <div style="display:flex; align-items:center; gap:14px;">
+              <div style="font-size:32px; font-weight:800; color:var(--primary); min-width:48px; text-align:center;">${kj.char}</div>
+              <div>
+                <span class="badge">${kj.level}</span> <strong style="font-size:15px;">${kj.arti}</strong>
+                <div style="font-size:11px; color:var(--muted); margin-top:3px;">On: ${kj.on} | Kun: ${kj.kun}</div>
+                <div style="font-size:12px; color:var(--accent); margin-top:2px;">Contoh: ${kj.contoh}</div>
+              </div>
+            </div>
+            <span>🔊</span>
+          </div>
+        `).join('');
+      }
+    }
+
+    // --- QUIZ & SUSUN KALIMAT & SETTINGS ---
+    function switchQuizMode(mode, btn) {
+      document.querySelectorAll('#tab-quiz .pill').forEach(x => x.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      document.getElementById('view-quiz-mc').style.display = mode === 'mc' ? 'block' : 'none';
+      document.getElementById('view-quiz-susun').style.display = mode === 'susun' ? 'block' : 'none';
+      document.getElementById('view-settings').style.display = mode === 'settings' ? 'block' : 'none';
+
+      if (mode === 'mc') renderQuiz();
+      if (mode === 'susun') renderSusun();
+      if (mode === 'settings') loadSettingsForm();
+    }
+
+    function renderQuiz() {
+      if (!window.NIHON_DATA) return;
+      const qList = window.NIHON_DATA.quizzes;
+      const q = qList[currentQuizIdx % qList.length];
+      document.getElementById('quiz-level-tag').textContent = `Level ${q.level} • Soal ${(currentQuizIdx % qList.length) + 1}/${qList.length}`;
+      document.getElementById('quiz-score-tag').textContent = `Skor: ${quizScore}`;
+      document.getElementById('quiz-question').textContent = q.q;
+      document.getElementById('quiz-next-btn').style.display = 'none';
+
+      document.getElementById('quiz-options').innerHTML = q.opts.map((opt, idx) => `
+        <button class="btn btn-ghost" style="width:100%; justify-content:flex-start; margin-bottom:8px; text-align:left;" onclick="answerQuiz(${idx}, ${q.ans}, this)">${opt}</button>
+      `).join('');
+    }
+
+    function answerQuiz(picked, correct, btn) {
+      const buttons = document.querySelectorAll('#quiz-options button');
+      buttons.forEach(b => b.disabled = true);
+      if (picked === correct) {
+        btn.style.background = 'var(--success)';
+        quizScore += 10;
+        dailyProgress.quiz++;
+        saveDailyProgress();
+      } else {
+        btn.style.background = 'var(--danger)';
+        buttons[correct].style.background = 'var(--success)';
+      }
+      document.getElementById('quiz-score-tag').textContent = `Skor: ${quizScore}`;
+      document.getElementById('quiz-next-btn').style.display = 'inline-flex';
+    }
+
+    function nextQuiz() { currentQuizIdx++; renderQuiz(); }
+
+    function renderSusun() {
+      if (!window.NIHON_DATA) return;
+      const sList = window.NIHON_DATA.sentences;
+      const s = sList[currentSusunIdx % sList.length];
+      susunSelected = [];
+      document.getElementById('susun-indo').textContent = `"${s.indo}" (${s.level})`;
+      document.getElementById('susun-answer-box').innerHTML = '';
+      const shuffled = [...s.words].sort(() => Math.random() - 0.5);
+      document.getElementById('susun-word-bank').innerHTML = shuffled.map(w => `
+        <button class="btn btn-accent" onclick="pickSusunWord('${w}', this)">${w}</button>
+      `).join('');
+    }
+
+    function pickSusunWord(word, btn) {
+      btn.style.display = 'none';
+      susunSelected.push(word);
+      document.getElementById('susun-answer-box').innerHTML = susunSelected.map(w => `<span class="badge">${w}</span>`).join('');
+    }
+
+    function resetSusun() { renderSusun(); }
+
+    function checkSusun() {
+      const sList = window.NIHON_DATA.sentences;
+      const s = sList[currentSusunIdx % sList.length];
+      if (susunSelected.join(' ') === s.answer) {
+        speakJapanese(s.answer);
+        alert('Sugoi! Kalimatmu benar: ' + s.answer);
+        dailyProgress.quiz++;
+        saveDailyProgress();
+        currentSusunIdx++;
+        renderSusun();
+      } else {
+        alert('Belum pas, coba susun ulang ya!');
+        renderSusun();
+      }
+    }
+
+    // --- SETTINGS ---
+    function loadSettingsForm() {
+      const p = window.hinaEngine.getProfile();
+      document.getElementById('set-name').value = p.name || '';
+      document.getElementById('set-honorific').value = p.honorific ?? '-san';
+      document.getElementById('set-caller').value = p.callerName || 'ひなーちゃん';
+      document.getElementById('set-voice').value = p.voice || 'Aoede';
+      document.getElementById('set-cur-lvl').value = p.currentLevel || 'Pemula';
+      document.getElementById('set-tgt-lvl').value = p.targetLevel || 'N5';
+      document.getElementById('set-days').value = String(p.deadlineDays || 14);
+      document.getElementById('set-apikey').value = p.apiKey || '';
+    }
+
+    function saveSettings() {
+      const old = window.hinaEngine.getProfile();
+      const updated = {
+        ...old,
+        name: document.getElementById('set-name').value.trim() || 'Leon',
+        honorific: document.getElementById('set-honorific').value,
+        callerName: document.getElementById('set-caller').value.trim() || 'ひなーちゃん',
+        voice: document.getElementById('set-voice').value,
+        currentLevel: document.getElementById('set-cur-lvl').value,
+        targetLevel: document.getElementById('set-tgt-lvl').value,
+        deadlineDays: parseInt(document.getElementById('set-days').value) || 14,
+        apiKey: document.getElementById('set-apikey').value.trim()
+      };
+      localStorage.setItem('ng_profile', JSON.stringify(updated));
+      renderDashboard();
+      alert('Pengaturan berhasil disimpan!');
+    }
+
+    // --- ALARMS & CALL ENGINE UI ---
+    function renderAlarms() {
+      const alarms = window.hinaEngine.getAlarms();
+      const el = document.getElementById('alarm-list');
+      if (alarms.length === 0) {
+        el.innerHTML = `<p style="font-size:13px; color:var(--muted); text-align:center; padding:12px;">Belum ada jadwal panggilan. Klik "+ Tambah" untuk membuat alarm telepon.</p>`;
+        return;
+      }
+      const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+      el.innerHTML = alarms.map((a, idx) => `
+        <div class="list-item">
+          <div>
+            <div style="font-size:22px; font-weight:800;">${a.time}</div>
+            <div style="font-size:12px; color:var(--accent);">${a.label || 'Latihan Kaiwa'}</div>
+            <div style="font-size:11px; color:var(--muted);">${a.days && a.days.length ? a.days.map(d => dayNames[d]).join(', ') : 'Setiap Hari'}</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button class="btn ${a.enabled ? 'btn-success' : 'btn-ghost'}" style="padding:8px 12px;" onclick="toggleAlarm(${idx})">${a.enabled ? 'ON' : 'OFF'}</button>
+            <button class="btn btn-danger" style="padding:8px 10px;" onclick="deleteAlarm(${idx})">🗑️</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function openAlarmModal() { document.getElementById('alarm-modal').style.display = 'flex'; }
+    function closeAlarmModal() { document.getElementById('alarm-modal').style.display = 'none'; }
+
+    function saveNewAlarm() {
+      const time = document.getElementById('alarm-time-input').value || '07:00';
+      const label = document.getElementById('alarm-label-input').value.trim();
+      const days = Array.from(document.querySelectorAll('#alarm-days-picker .pill.active')).map(b => parseInt(b.dataset.day));
+      const alarms = window.hinaEngine.getAlarms();
+      alarms.push({ id: Date.now(), time, label, days, enabled: true });
+      window.hinaEngine.saveAlarms(alarms);
+      closeAlarmModal();
+      renderAlarms();
+      renderDashboard();
+    }
+
+    function toggleAlarm(idx) {
+      const alarms = window.hinaEngine.getAlarms();
+      alarms[idx].enabled = !alarms[idx].enabled;
+      window.hinaEngine.saveAlarms(alarms);
+      renderAlarms();
+      renderDashboard();
+    }
+
+    function deleteAlarm(idx) {
+      const alarms = window.hinaEngine.getAlarms();
+      alarms.splice(idx, 1);
+      window.hinaEngine.saveAlarms(alarms);
+      renderAlarms();
+      renderDashboard();
+    }
+
+    function renderCallLogs() {
+      const logs = JSON.parse(localStorage.getItem('ng_call_logs') || '[]');
+      const el = document.getElementById('call-logs-list');
+      if (logs.length === 0) {
+        el.innerHTML = `<p style="font-size:13px; color:var(--muted);">Belum ada riwayat panggilan.</p>`;
+        return;
+      }
+      el.innerHTML = logs.map(l => `
+        <div class="list-item" style="flex-direction:column; align-items:flex-start;">
+          <div style="display:flex; justify-content:space-between; width:100%; font-size:12px;">
+            <strong style="color:#ffb703;">📞 ${l.caller}</strong>
+            <span style="color:var(--muted);">${l.date} (${l.duration})</span>
+          </div>
+          <div style="font-size:12px; color:#cbd5e1; margin-top:4px;">${l.notes}</div>
+        </div>
+      `).join('');
+    }
+
+    function simulateIncomingCall(alarmObj = null) {
+      const p = window.hinaEngine.getProfile();
+      document.getElementById('inc-caller-name').textContent = p.callerName || 'ひなーちゃん';
+      document.getElementById('inc-call-label').textContent = alarmObj && alarmObj.label ? alarmObj.label : 'Waktunya ngobrol bahasa Jepang!';
+      pendingAlarmContext = alarmObj && alarmObj.label ? alarmObj.label : '';
+      document.getElementById('incoming-call-screen').style.display = 'flex';
+      window.hinaEngine.startRingtone();
+    }
+
+    function rejectIncomingCall() {
+      window.hinaEngine.stopRingtone();
+      document.getElementById('incoming-call-screen').style.display = 'none';
+    }
+
+    async function acceptIncomingCall() {
+      document.getElementById('incoming-call-screen').style.display = 'none';
+      await triggerCallNow(pendingAlarmContext);
+    }
+
+    async function triggerCallNow(context = '') {
+      const p = window.hinaEngine.getProfile();
+      document.getElementById('act-caller-name').textContent = p.callerName || 'ひなーちゃん';
+      document.getElementById('act-call-timer').textContent = '00:00';
+      document.getElementById('act-call-status').textContent = 'MENGHUBUNGKAN...';
+      document.getElementById('act-subtitle').textContent = 'Menyambungkan suara ke ' + (p.callerName || 'ひなーちゃん') + '...';
+      document.getElementById('active-call-screen').style.display = 'flex';
+
+      window.hinaEngine.onStateChange = (state, val) => {
+        if (state === 'connected') document.getElementById('act-call-status').textContent = 'TERHUBUNG • LIVE';
+        if (state === 'tick') document.getElementById('act-call-timer').textContent = window.hinaEngine.formatDuration(val);
+        if (state === 'idle') document.getElementById('active-call-screen').style.display = 'none';
+      };
+
+      window.hinaEngine.onSubtitle = (txt) => {
+        document.getElementById('act-subtitle').textContent = txt;
+      };
+
+      window.hinaEngine.onCallEnded = (sec) => {
+        if (sec > 3) {
+          dailyProgress.call++;
+          saveDailyProgress();
+        }
+        renderCallLogs();
+      };
+
+      try {
+        await window.hinaEngine.startCall(context);
+      } catch (err) {
+        document.getElementById('active-call-screen').style.display = 'none';
+        alert(err.message);
+        switchTab('quiz');
+        switchQuizMode('settings', document.getElementById('pill-settings'));
+      }
+    }
+
+    function toggleCallMute() {
+      const muted = window.hinaEngine.toggleMute();
+      const btn = document.getElementById('btn-mute');
+      btn.textContent = muted ? '🔇' : '🎙️';
+      btn.style.background = muted ? 'var(--danger)' : 'rgba(255,255,255,0.07)';
+    }
+
+    function toggleSubtitleBox() {
+      const box = document.getElementById('act-subtitle');
+      box.style.visibility = box.style.visibility === 'hidden' ? 'visible' : 'hidden';
+    }
+
+    function hangupCall() {
+      window.hinaEngine.endCall();
+    }
+
+    // --- BOOTSTRAP ANTI-MACET ---
+    function initApp() {
+      try { renderDashboard(); } catch (e) {}
+      try {
+        if (window.hinaEngine) {
+          window.hinaEngine.startAlarmWatcher((matchedAlarm) => {
+            simulateIncomingCall(matchedAlarm);
+          });
+        }
+      } catch (e) {}
+    }
+
+    function enterAppNow() {
+      if (appEntered) return;
+      appEntered = true;
+      try { updateGoalPreview(); } catch (e) {}
+      const splash = document.getElementById('splash-screen');
+      if (splash) {
+        splash.style.opacity = '0';
+        setTimeout(() => { splash.style.display = 'none'; }, 350);
+      }
+      let hasProfile = false;
+      try { hasProfile = !!localStorage.getItem('ng_profile'); } catch (e) {}
+      if (!hasProfile) {
+        document.getElementById('onboarding-screen').style.display = 'block';
+      } else {
+        initApp();
+      }
+    }
+
+    setTimeout(enterAppNow, 1200);
+  </script>
+</body>
+</html>
